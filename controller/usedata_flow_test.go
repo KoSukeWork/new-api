@@ -8,6 +8,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,6 +60,29 @@ func decodeFlowQuotaResponse(t *testing.T, recorder *httptest.ResponseRecorder) 
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
 	require.True(t, payload.Success, payload.Message)
 	return payload
+}
+
+func TestGetUserConsumptionOnlyReturnsChartFieldsForAllUsers(t *testing.T) {
+	setupFlowControllerTestDB(t)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Set("id", 1)
+	ctx.Set("role", common.RoleCommonUser)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/data/users/consumption?start_timestamp=1000&end_timestamp=2000", nil)
+
+	GetUserConsumption(ctx)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var payload struct {
+		Success bool             `json:"success"`
+		Data    []map[string]any `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &payload))
+	require.True(t, payload.Success)
+	assert.ElementsMatch(t, []map[string]any{
+		{"username": "alice", "created_at": 1100.0, "quota": 100.0},
+		{"username": "bob", "created_at": 1200.0, "quota": 70.0},
+	}, payload.Data)
 }
 
 func TestGetAllFlowQuotaDatesUsesAdminDimensions(t *testing.T) {

@@ -105,6 +105,19 @@ function unorderedUsage(start: string, interval: number): QuotaDataItem[] {
   ]
 }
 
+test('ranks users and shows trends with only names, timestamps and quota', () => {
+  const result = processUserChartData([
+    { username: 'alice', created_at: 1100, quota: 70 },
+    { username: 'bob', created_at: 1100, quota: 100 },
+  ])
+  const expected = [
+    { User: 'bob', rawQuota: 100 },
+    { User: 'alice', rawQuota: 70 },
+  ]
+  expect(result.spec_user_rank.data[0].values).toMatchObject(expected)
+  expect(result.spec_user_trend.data[0].values).toMatchObject(expected)
+})
+
 describe.each(cases)('dashboard $granularity chart chronology', (scenario) => {
   test('orders model buckets across New Year while aggregating repeated labels', () => {
     const data = unorderedUsage(scenario.start, scenario.interval)

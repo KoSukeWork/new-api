@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func parseFlowQuotaTimeRange(c *gin.Context) (int64, int64, bool) {
+func parseQuotaTimeRange(c *gin.Context) (int64, int64, bool) {
 	startTimestamp, err := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	if err != nil || startTimestamp <= 0 {
 		common.ApiErrorMsg(c, "invalid start_timestamp")
@@ -60,6 +60,35 @@ func GetQuotaDatesByUser(c *gin.Context) {
 	})
 }
 
+func GetUserConsumption(c *gin.Context) {
+	start, end, ok := parseQuotaTimeRange(c)
+	if !ok {
+		return
+	}
+	if c.GetInt("role") < common.RoleAdminUser {
+		if _, err := limitLogTimeRange(start, end); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	dates, err := model.GetQuotaDataGroupByUser(start, end)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	type consumption struct {
+		Username  string `json:"username"`
+		CreatedAt int64  `json:"created_at"`
+		Quota     int    `json:"quota"`
+	}
+	data := make([]consumption, len(dates))
+	for i, d := range dates {
+		data[i] = consumption{Username: d.Username, CreatedAt: d.CreatedAt, Quota: d.Quota}
+	}
+	common.ApiSuccess(c, data)
+}
+
 func GetUserQuotaDates(c *gin.Context) {
 	userId := c.GetInt("id")
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
@@ -83,7 +112,7 @@ func GetUserQuotaDates(c *gin.Context) {
 }
 
 func GetAllFlowQuotaDates(c *gin.Context) {
-	startTimestamp, endTimestamp, ok := parseFlowQuotaTimeRange(c)
+	startTimestamp, endTimestamp, ok := parseQuotaTimeRange(c)
 	if !ok {
 		return
 	}
@@ -103,7 +132,7 @@ func GetAllFlowQuotaDates(c *gin.Context) {
 
 func GetUserFlowQuotaDates(c *gin.Context) {
 	userId := c.GetInt("id")
-	startTimestamp, endTimestamp, ok := parseFlowQuotaTimeRange(c)
+	startTimestamp, endTimestamp, ok := parseQuotaTimeRange(c)
 	if !ok {
 		return
 	}
