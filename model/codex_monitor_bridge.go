@@ -1,6 +1,7 @@
 package model
 
 import (
+	"database/sql"
 	"errors"
 
 	"github.com/QuantumNous/new-api/common"
@@ -42,12 +43,8 @@ func ListCodexMonitorEventLogs(
 		return []CodexMonitorEventLog{}, false, nil
 	}
 
-	query := LOG_DB.Model(&Log{}).
+	query := codexMonitorEventLogs(channelIDs).
 		Select("channel_id", "created_at", "request_id").
-		Where("type = ?", LogTypeConsume).
-		Where("channel_id IN ?", channelIDs).
-		Where("request_id <> ''")
-	query = excludeCodexMonitorChannelTestLogs(query).
 		Where("created_at >= ? AND created_at <= ?", fromInclusive, untilInclusive)
 	if afterCreatedAt > 0 {
 		query = query.Where(
@@ -80,26 +77,24 @@ func OldestCodexMonitorEventTimestamp(channelIDs []int) (int64, bool, error) {
 		return 0, false, nil
 	}
 
-	var result CodexMonitorEventLog
-	tx := LOG_DB.Model(&Log{}).
-		Select("channel_id", "created_at", "request_id").
-		Where("type = ?", LogTypeConsume).
-		Where("channel_id IN ?", channelIDs).
-		Where("request_id <> ''")
-	tx = excludeCodexMonitorChannelTestLogs(tx).
-		Order("created_at ASC").Order("request_id ASC").Order("channel_id ASC").
-		Limit(1).
-		Take(&result)
-	if errors.Is(tx.Error, gorm.ErrRecordNotFound) {
-		return 0, false, nil
-	}
-	if tx.Error != nil {
-		return 0, false, tx.Error
-	}
-	return result.CreatedAt, result.CreatedAt > 0, nil
+	// Keep MIN unwrapped so SQLite can stop at the first matching index entry.
+	var oldest sql.NullInt64
+	err := codexMonitorEventLogs(channelIDs).
+		Where("created_at IS NOT NULL").
+		Select("MIN(created_at)").
+		Scan(&oldest).Error
+	return oldest.Int64, oldest.Valid && oldest.Int64 > 0, err
 }
 
-func excludeCodexMonitorChannelTestLogs(query *gorm.DB) *gorm.DB {
+func codexMonitorEventLogs(channelIDs []int) *gorm.DB {
+	query := LOG_DB.Model(&Log{}).Where("type = ?", LogTypeConsume).Where("request_id <> ''")
+	if common.UsingLogDatabase(common.DatabaseTypeSQLite) {
+		// Polls cover all Codex channels but only a short time window. Hint
+		// SQLite to prefer the time index over sorting each channel's history.
+		query = query.Where("likely(channel_id IN ?)", channelIDs)
+	} else {
+		query = query.Where("channel_id IN ?", channelIDs)
+	}
 	if common.UsingLogDatabase(common.DatabaseTypeMySQL) {
 		// MySQL 5.7 installations may retain a latin1 log column even when the
 		// client connection uses utf8mb4. Binary comparison avoids an illegal

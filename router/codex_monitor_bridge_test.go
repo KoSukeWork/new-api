@@ -132,10 +132,13 @@ func TestCodexMonitorBridgeContract(t *testing.T) {
 		empty := bridgeTestRequest(engine, "/api/integration/codex-monitor/v1/events", "Bearer "+newToken)
 		require.Equal(t, http.StatusOK, empty.Code, empty.Body.String())
 		assert.Contains(t, empty.Body.String(), `"events":[]`)
+		assert.Contains(t, empty.Body.String(), `"gap_detected":false`)
 		require.NoError(t, database.Create(&[]model.Log{
 			{CreatedAt: now - 10, Type: model.LogTypeConsume, ChannelId: 11, RequestId: "request-a", Content: "relay"},
 			{CreatedAt: now - 9, Type: model.LogTypeConsume, ChannelId: 12, RequestId: "request-b", Content: "relay"},
 			{CreatedAt: now - 8, Type: model.LogTypeConsume, ChannelId: 11, RequestId: "request-test", Content: "模型测试"},
+			{CreatedAt: now - 200, Type: model.LogTypeConsume, ChannelId: 11, RequestId: "old-test", Content: "模型测试"},
+			{CreatedAt: now - 200, Type: model.LogTypeConsume, ChannelId: 15, RequestId: "other-channel", Content: "relay"},
 		}).Error)
 		first := bridgeTestRequest(engine, "/api/integration/codex-monitor/v1/events?limit=1", "Bearer "+newToken)
 		require.Equal(t, http.StatusOK, first.Code, first.Body.String())
@@ -166,6 +169,7 @@ func TestCodexMonitorBridgeContract(t *testing.T) {
 
 		overlapped := bridgeTestRequest(engine, "/api/integration/codex-monitor/v1/events?cursor="+secondPage.Cursor, "Bearer "+newToken)
 		require.Equal(t, http.StatusOK, overlapped.Code, overlapped.Body.String())
+		assert.Contains(t, overlapped.Body.String(), `"gap_detected":false`)
 		var overlapPage struct {
 			Events []map[string]any `json:"events"`
 		}
@@ -177,6 +181,13 @@ func TestCodexMonitorBridgeContract(t *testing.T) {
 		gapCursor := "cmc1." + base64.RawURLEncoding.EncodeToString(cursorPayload)
 		gap := bridgeTestRequest(engine, "/api/integration/codex-monitor/v1/events?cursor="+gapCursor, "Bearer "+newToken)
 		assert.Contains(t, gap.Body.String(), `"gap_detected":true`)
+
+		// An older event outside the returned window still covers the cursor.
+		require.NoError(t, database.Create(&model.Log{
+			CreatedAt: now - 200, Type: model.LogTypeConsume, ChannelId: 11, RequestId: "older", Content: "relay",
+		}).Error)
+		covered := bridgeTestRequest(engine, "/api/integration/codex-monitor/v1/events?cursor="+gapCursor, "Bearer "+newToken)
+		assert.Contains(t, covered.Body.String(), `"gap_detected":false`)
 
 		common.LogConsumeEnabled = false
 		disabled := bridgeTestRequest(engine, "/api/integration/codex-monitor/v1/events", "Bearer "+newToken)
@@ -337,6 +348,9 @@ func TestCodexMonitorBridgeLogQueryDatabaseMatrix(t *testing.T) {
 		common.SetLogDatabaseType(previousType)
 	})
 	now := time.Now().Unix()
+	_, found, err := model.OldestCodexMonitorEventTimestamp([]int{57})
+	require.NoError(t, err)
+	assert.False(t, found)
 	require.NoError(t, database.Create(&model.Log{
 		CreatedAt: now, Type: model.LogTypeConsume, ChannelId: 57, RequestId: "matrix-request", Content: "relay",
 	}).Error)

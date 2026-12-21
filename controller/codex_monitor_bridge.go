@@ -269,12 +269,16 @@ func GetCodexMonitorBridgeEvents(c *gin.Context) {
 		return
 	}
 
-	oldest, hasOldest, err := model.OldestCodexMonitorEventTimestamp(channelIDs)
-	if err != nil {
-		writeCodexMonitorBridgeError(c, http.StatusServiceUnavailable, "event_source_unavailable")
-		return
+	// An event in the overlap already proves that the watermark is still covered.
+	gapDetected := false
+	if state.Watermark > 0 && (len(logs) == 0 || logs[0].CreatedAt > state.Watermark) {
+		oldest, hasOldest, err := model.OldestCodexMonitorEventTimestamp(channelIDs)
+		if err != nil {
+			writeCodexMonitorBridgeError(c, http.StatusServiceUnavailable, "event_source_unavailable")
+			return
+		}
+		gapDetected = hasOldest && state.Watermark < oldest
 	}
-	gapDetected := rawCursor != "" && hasOldest && state.Watermark > 0 && state.Watermark < oldest
 	writeCodexMonitorBridgeJSON(c, http.StatusOK, gin.H{
 		"schema_version": 1,
 		"events":         events,
